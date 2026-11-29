@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-自动生成 StickyDesk 的推广数据.json（广告 feed），对接蚂蚁星球开放平台。
+自动生成 StickyNote 的推广数据.json（广告 feed），对接蚂蚁星球开放平台。
 
 背景
 ----
@@ -45,7 +45,7 @@ import urllib.parse
 import urllib.request
 
 API_BASE = "http://api-gw.haojingke.com/index.php/v1/api/pdd"
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) StickyDesk-feed-bot/1.0"
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) StickyNote-feed-bot/1.0"
 
 # 标题栏广告文案模板：短、口语、带 emoji，和现有 feed 风格一致。
 # {kw} 会替换成商品关键词（截取商品名的一段）。
