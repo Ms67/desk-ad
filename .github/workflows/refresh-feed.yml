@@ -1,0 +1,43 @@
+name: Refresh ad feed
+
+# 每天北京时间 09:00 / 21:00 各更新一次推广数据.json。
+# cron 用 UTC：01:00 和 13:00。
+on:
+  schedule:
+    - cron: '0 1 * * *'
+    - cron: '0 13 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 生成推广数据
+        env:
+          CPS_APIKEY: ${{ secrets.CPS_APIKEY }}
+          CPS_PID: ${{ secrets.CPS_PID }}
+          FEED_FILE: 推广数据.json
+          FEED_COUNT: '8'
+          MIN_COMMISSION: '5'
+        run: python generate_feed.py
+
+      - name: 有变化才提交
+        run: |
+          git config user.name "feed-bot"
+          git config user.email "feed-bot@users.noreply.github.com"
+          git add 推广数据.json
+          if git diff --cached --quiet; then
+            echo "内容无变化，跳过提交"
+          else
+            git commit -m "chore: refresh ad feed $(date -u +%Y-%m-%dT%H:%M)"
+            git push
+          fi
