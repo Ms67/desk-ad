@@ -20,7 +20,7 @@
   CPS_APIKEY     必填，蚂蚁星球 apikey（https://www.haojingke.com 免费申请）
   CPS_PID        可选，拼多多推广位 pid，不填用蚂蚁星球后台的默认推广位
   FEED_FILE      可选，输出文件路径，默认脚本同目录的「推广数据.json」
-  FEED_COUNT     可选，生成条数，默认 8（标题栏轮播，8 条足够）
+  FEED_COUNT     可选，生成条数，默认 100（多便签错开 + 冗余，减少重复曝光）
   MIN_COMMISSION 可选，最低佣金比例(%)，默认 5
 
 用法
@@ -262,10 +262,10 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     feed_file = os.environ.get("FEED_FILE") or os.path.join(here, "推广数据.json")
     try:
-        count = max(MIN_ITEMS, min(int(os.environ.get("FEED_COUNT", "8")), 50))
+        count = max(MIN_ITEMS, min(int(os.environ.get("FEED_COUNT", "100")), 100))
         min_commission = max(0, int(os.environ.get("MIN_COMMISSION", "5")))
     except ValueError:
-        count, min_commission = 8, 5
+        count, min_commission = 100, 5
     ok = run(feed_file, apikey, pid, count, min_commission)
     return 0 if ok else 1
 
