@@ -26,7 +26,7 @@ jobs:
           CPS_APIKEY: ${{ secrets.CPS_APIKEY }}
           CPS_PID: ${{ secrets.CPS_PID }}
           FEED_FILE: 推广数据.json
-          FEED_COUNT: '8'
+          FEED_COUNT: '100'
           MIN_COMMISSION: '5'
         run: python generate_feed.py
 
