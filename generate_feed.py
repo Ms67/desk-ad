@@ -10,7 +10,8 @@
   1. 调蚂蚁星球 pdd/goodslist 拉「高佣 + 有券」的拼多多商品；
   2. 调 pdd/getunionurl 把每个商品转成带推广位的 p.pinduoduo.com 短链；
   3. 套简短文案模板，生成和现有格式一模一样的 JSON；
-  4. 原子写入「推广数据.json」。GitHub Actions 每天定时跑并 push。
+  4. 把「外卖红包.json」里维护的定点广告（美团/饿了么，只在饭点显示）合并进去；
+  5. 原子写入「推广数据.json」。GitHub Actions 每天定时跑并 push。
 
 客户端 ad_feed.py 每 5 分钟拉一次这个 JSON，因此**改 feed 不用改客户端、
 不用重新打包、不用用户更新软件**——这就是「不用自己维护广告链接」的关键。
@@ -66,6 +67,12 @@ TITLE_TPL = (
 
 MIN_ITEMS = 4          # 少于这个数就放弃本次，保留旧 feed
 TIMEOUT = 20
+
+# 定点广告（外卖红包）单独放一个文件维护：链接是固定的活动红包页，
+# 不需要每天重新转链，所以跟拼多多商品分开——商品每次全量重拉，
+# 这份只在人工编辑时变，合并时原样带进 feed。
+SLOT_FILE_NAME = "外卖红包.json"
+DEFAULT_SLOT_HOURS = "11,17"   # 默认饭点：11 点、17 点各显示一小时
 
 
 def log(msg):
@@ -188,6 +195,59 @@ def build_feed(goods, apikey, pid, count):
     return items, len(items)
 
 
+def load_slot_ads(path):
+    """读「外卖红包.json」，返回 [{推广文案, 推广链接, 详情, 时段}, ...]。
+
+    文件不存在 / 格式不对 / 没有有效条目都返回空列表——外卖红包是锦上添花，
+    不能因为它缺席就让整份 feed 生成失败。
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return []
+    except Exception as e:
+        log("外卖红包文件读取失败（跳过）：%s" % e)
+        return []
+    if isinstance(data, dict):
+        data = data.get("data") or data.get("list") or data.get("广告") or []
+    if not isinstance(data, list):
+        return []
+
+    out = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("推广链接") or item.get("链接") or "").strip()
+        text = str(item.get("推广文案") or item.get("文案") or item.get("标题") or "").strip()
+        detail = str(item.get("详情") or item.get("描述") or "").strip()
+        hours = str(item.get("时段") or item.get("投放时段") or DEFAULT_SLOT_HOURS).strip()
+        if not text or not url.lower().startswith(("http://", "https://")):
+            continue
+        out.append({"推广文案": text, "推广链接": url,
+                    "详情": detail, "时段": hours})
+    if out:
+        log("外卖红包 %d 条（时段 %s）" % (len(out), "/".join(
+            sorted({x["时段"] for x in out}))))
+    return out
+
+
+def merge_slot_ads(items, slot_ads):
+    """把定点广告接到 feed 末尾：序号顺延，备注标记来源，带「时段」字段。"""
+    base = len(items)
+    for i, ad in enumerate(slot_ads):
+        items.append({
+            "序号": base + i + 1,
+            "推广文案": ad["推广文案"],
+            "推广链接": ad["推广链接"],
+            "详情": ad["详情"],
+            "备注": "外卖红包",
+            "更新日期": time.strftime("%Y/%m/%d"),
+            "时段": ad["时段"],
+        })
+    return items
+
+
 def write_atomic(path, items):
     """原子写入：先写临时文件，成功后替换，避免写到一半被客户端读到。"""
     folder = os.path.dirname(os.path.abspath(path)) or "."
@@ -198,7 +258,7 @@ def write_atomic(path, items):
     os.replace(tmp, path)
 
 
-def run(feed_file, apikey, pid, count, min_commission):
+def run(feed_file, apikey, pid, count, min_commission, slot_file=None):
     goods = fetch_goods(apikey, count, min_commission)
     if not goods:
         log("没有拿到商品，保留旧 feed")
@@ -207,8 +267,15 @@ def run(feed_file, apikey, pid, count, min_commission):
     if n < MIN_ITEMS:
         log("有效条目只有 %d 条（<%d），放弃本次，保留旧 feed" % (n, MIN_ITEMS))
         return False
+    # 定点广告（外卖红包）跟商品条数无关，合并进去：它只在指定整点显示，
+    # 平时由客户端自动排除，不会挤占常驻广告的轮换空间。
+    slot_file = slot_file or os.path.join(
+        os.path.dirname(os.path.abspath(feed_file)), SLOT_FILE_NAME)
+    slot_ads = load_slot_ads(slot_file)
+    if slot_ads:
+        merge_slot_ads(items, slot_ads)
     write_atomic(feed_file, items)
-    log("已写入 %d 条到 %s" % (n, feed_file))
+    log("已写入 %d 条到 %s" % (len(items), feed_file))
     return True
 
 
@@ -234,18 +301,37 @@ def selftest():
         assert n == 4, "应生成 4 条，实际 %d" % n
         keys = {"序号", "推广文案", "推广链接", "详情", "备注", "更新日期"}
         for it in items:
-            assert set(it.keys()) == keys, "字段不匹配：%s" % it.keys()
+            assert keys <= set(it.keys()), "字段不匹配：%s" % it.keys()
             assert it["推广链接"].startswith("https://"), it
             assert it["推广文案"] and it["详情"], it
+        # 定点广告合并：只在 11/17 点显示的那批
+        merge_slot_ads(items, [
+            {"推广文案": "外卖红包 最高 20 元😋",
+             "推广链接": "https://example.com/waimai1",
+             "详情": "美团外卖天天神券，先领后下单更划算",
+             "时段": DEFAULT_SLOT_HOURS},
+            {"推广文案": "饿了么红包天天领🍚",
+             "推广链接": "https://example.com/waimai2",
+             "详情": "每日可领，可与店铺满减叠加",
+             "时段": DEFAULT_SLOT_HOURS},
+        ])
+        assert len(items) == 6, "合并后应为 6 条，实际 %d" % len(items)
+        assert items[-1]["序号"] == 6 and items[-1]["备注"] == "外卖红包", items[-1]
         # 验证原子写入 + 能被客户端 parse_feed 解析
         tmpfile = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".selftest_feed.json")
         write_atomic(tmpfile, items)
         sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         import ad_feed
         parsed = ad_feed.parse_feed(open(tmpfile, encoding="utf-8").read())
-        assert len(parsed) == 4, "客户端应解析出 4 条，实际 %d" % len(parsed)
+        assert len(parsed) == 6, "客户端应解析出 6 条，实际 %d" % len(parsed)
+        # 11 点只出外卖红包，12 点只出常驻商品
+        lunch = ad_feed.pool_for_hour(parsed, 11)
+        normal = ad_feed.pool_for_hour(parsed, 12)
+        assert len(lunch) == 2 and all("红包" in a[0] or "外卖" in a[0] for a in lunch), lunch
+        assert len(normal) == 4 and all(a[3] == () for a in normal), normal
+        assert ad_feed.pool_for_hour(parsed, 17) == lunch, "17 点应与 11 点同一批"
         os.remove(tmpfile)
-        log("自测通过：4 条 feed，字段/链接/客户端解析全部 OK")
+        log("自测通过：6 条 feed（4 常驻 + 2 外卖），时段过滤与客户端解析全部 OK")
         return True
     finally:
         globals()["convert_link"] = real_convert
