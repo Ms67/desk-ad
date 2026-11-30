@@ -72,7 +72,8 @@ TIMEOUT = 20
 # 不需要每天重新转链，所以跟拼多多商品分开——商品每次全量重拉，
 # 这份只在人工编辑时变，合并时原样带进 feed。
 SLOT_FILE_NAME = "外卖红包.json"
-DEFAULT_SLOT_HOURS = "11,17"   # 默认饭点：11 点、17 点各显示一小时
+# 默认投放时段：午饭 10:30–13:00、晚饭 17:00–19:00（本地时间，精确到分钟）。
+DEFAULT_SLOT_HOURS = "10:30-13:00,17:00-19:00"
 
 
 def log(msg):
@@ -324,12 +325,17 @@ def selftest():
         import ad_feed
         parsed = ad_feed.parse_feed(open(tmpfile, encoding="utf-8").read())
         assert len(parsed) == 6, "客户端应解析出 6 条，实际 %d" % len(parsed)
-        # 11 点只出外卖红包，12 点只出常驻商品
-        lunch = ad_feed.pool_for_hour(parsed, 11)
-        normal = ad_feed.pool_for_hour(parsed, 12)
+        # 饭点只出外卖红包，平峰只出常驻商品
+        lunch = ad_feed.pool_for_hour(parsed, 11 * 60 + 30)     # 11:30 午饭
+        dinner = ad_feed.pool_for_hour(parsed, 17 * 60 + 30)    # 17:30 晚饭
+        normal = ad_feed.pool_for_hour(parsed, 15 * 60)         # 15:00 平峰
         assert len(lunch) == 2 and all("红包" in a[0] or "外卖" in a[0] for a in lunch), lunch
         assert len(normal) == 4 and all(a[3] == () for a in normal), normal
-        assert ad_feed.pool_for_hour(parsed, 17) == lunch, "17 点应与 11 点同一批"
+        assert dinner == lunch, "晚饭时段应与午饭同一批"
+        # 边界：10:29 还是常驻，10:30 切外卖，13:00 切回常驻
+        assert len(ad_feed.pool_for_hour(parsed, 10 * 60 + 29)) == 4
+        assert len(ad_feed.pool_for_hour(parsed, 10 * 60 + 30)) == 2
+        assert len(ad_feed.pool_for_hour(parsed, 13 * 60)) == 4
         os.remove(tmpfile)
         log("自测通过：6 条 feed（4 常驻 + 2 外卖），时段过滤与客户端解析全部 OK")
         return True
